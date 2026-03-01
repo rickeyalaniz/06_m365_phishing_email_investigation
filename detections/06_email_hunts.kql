@@ -1,0 +1,55 @@
+// Lab 06, Microsoft 365 email investigation hunts
+// Tables: EmailEvents, EmailUrlInfo, EmailAttachmentInfo
+
+// 1) Find the message event (edit values)
+EmailEvents
+| where Timestamp > ago(2d)
+| where RecipientEmailAddress =~ "lab.usera@***.onmicrosoft.com"
+| where SenderFromAddress =~ "vendor.billing.***.dev@gmail.com"
+| where Subject has "Invoice discrepancy"
+| project Timestamp, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderIPv4,
+          RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes
+| order by Timestamp desc
+
+// 2) Extract URLs for a message
+let nmid = "eaf0d3e6-1e6a-45a7-4f4f-08de60f314e9";
+EmailUrlInfo
+| where Timestamp > ago(2d)
+| where NetworkMessageId == nmid
+| where isnotempty(Url)
+| project Timestamp, RecipientEmailAddress, Url, UrlDomain, UrlLocation, NetworkMessageId, ReportId
+| order by Timestamp desc
+
+// 3) Scope who else received the same URL
+let suspiciousUrl = "https://example.com/invoice/104882";
+EmailUrlInfo
+| where Timestamp > ago(7d)
+| where Url == suspiciousUrl
+| summarize RecipientCount=dcount(RecipientEmailAddress), Recipients=make_set(RecipientEmailAddress, 500)
+  by Url, UrlDomain
+| order by RecipientCount desc
+
+// 4) Extract attachments and hashes for a message
+let nmid2 = "eaf0d3e6-1e6a-45a7-4f4f-08de60f314e9";
+EmailAttachmentInfo
+| where Timestamp > ago(7d)
+| where NetworkMessageId == nmid2
+| project Timestamp, RecipientEmailAddress, FileName, SHA256, NetworkMessageId
+| order by Timestamp desc
+
+// 5) Hunt for sender domains hitting many recipients
+EmailEvents
+| where Timestamp > ago(7d)
+| extend SenderFromDomain=tostring(split(SenderFromAddress, "@")[1])
+| summarize RecipientCount=dcount(RecipientEmailAddress), Total=count()
+  by SenderFromDomain, bin(Timestamp, 1h)
+| where RecipientCount >= 5
+| order by Timestamp desc
+
+// 6) Hunt for repeated subjects across the tenant
+EmailEvents
+| where Timestamp > ago(7d)
+| where Subject has "Invoice discrepancy"
+| summarize Count=count(), Recipients=dcount(RecipientEmailAddress)
+  by SenderFromAddress, SenderIPv4
+| order by Count desc
